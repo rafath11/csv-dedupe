@@ -30,7 +30,7 @@ from collections import OrderedDict
 def fingerprint(row, key_idx):
     if key_idx is None:
         return tuple(row)
-    return tuple(row[i] for i in key_idx)
+    return tuple(row[i].strip() for i in key_idx)
 
 
 def main(argv=None):
@@ -53,7 +53,7 @@ def main(argv=None):
     if not rows:
         print("ERROR: file is empty", file=sys.stderr)
         return 2
-      
+
     header, data = rows[0], rows[1:]
     key_idx = None
     if args.key:
@@ -64,11 +64,12 @@ def main(argv=None):
             print(f"Header is: {', '.join(header)}", file=sys.stderr)
             return 2
         key_idx = [header.index(c) for c in cols]
-      
-    groups = OrderedDict()  # fingerprint -> [row numbers (1-based, data rows)]
-    blank_key_groups = []
+
+    groups = OrderedDict()
+    blank_key_groups = OrderedDict()
+    blank_key_rows = set()
     malformed_rows = []
-  
+
     for n, row in enumerate(data, start=1):
         if len(row) != len(header):
             malformed_rows.append(n)
@@ -77,18 +78,20 @@ def main(argv=None):
                 "(it will still participate in matching)",
                 file=sys.stderr,
             )
-          
-        fp = fingerprint(row, key_idx)
-        groups.setdefault(fp, []).append(n)
-      
+
         if key_idx is not None:
             key_values = tuple(
                 row[i].strip() if i < len(row) and isinstance(row[i], str) else ""
                 for i in key_idx
             )
             if any(value == "" for value in key_values):
-                blank_key_groups.append((fp, n, key_values))
-              
+                blank_key_rows.add(n)
+                blank_key_groups.setdefault(key_values, []).append(n)
+                continue
+
+        fp = fingerprint(row, key_idx)
+        groups.setdefault(fp, []).append(n)
+
     dup_groups = {k: v for k, v in groups.items() if len(v) > 1}
     dup_rows = sum(len(v) - 1 for v in dup_groups.values())
 
@@ -99,12 +102,12 @@ def main(argv=None):
     print(f"Dup groups: {len(dup_groups)}")
     print(f"Dup rows: {dup_rows} (extra copies beyond the first)")
 
-    blank_duplicate_groups = OrderedDict()
-    if key_idx is not None:
-        for fp, n, key_values in blank_key_groups:
-            if fp in dup_groups:
-                blank_duplicate_groups.setdefault(fp, set()).add(n)
-              
+    blank_duplicate_groups = OrderedDict(
+        (fp, nums)
+        for fp, nums in blank_key_groups.items()
+        if len(nums) > 1
+    )
+
     if blank_duplicate_groups:
         print(
             "\nWARNING: duplicate groups contain blank or whitespace-only key values:",
@@ -113,7 +116,7 @@ def main(argv=None):
         for fp, nums in blank_duplicate_groups.items():
             shown_fp = fp if len(str(fp)) <= 110 else str(fp)[:107] + "..."
             print(
-                f"  rows {', '.join(map(str, sorted(nums)))}: {shown_fp}",
+                f"  rows {', '.join(map(str, nums))}: {shown_fp}",
                 file=sys.stderr,
             )
         print(
@@ -137,7 +140,7 @@ def main(argv=None):
                     )
 
     if args.write_clean:
-        keep_idx = set()
+        keep_idx = set(blank_key_rows)
         for fp, nums in groups.items():
             keep_idx.add(nums[0] if args.keep == "first" else nums[-1])
 
