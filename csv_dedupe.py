@@ -9,9 +9,9 @@ same asset shows up under two rows) and every count downstream is wrong.
 Zero dependencies. Python 3.8+.
 
 Modes:
-    exact (default)  duplicate = every column identical
-    --key COL[,COL]  duplicate = same value in the key column(s), even if
-    other columns differ (reports the conflicts it finds)
+exact (default)  duplicate = every column identical
+--key COL[,COL]  duplicate = same value in the key column(s), even if
+other columns differ (reports the conflicts it finds)
 
 Usage:
     python3 csv_dedupe.py export.csv                       # report only
@@ -38,10 +38,15 @@ def main(argv=None):
     p.add_argument("file", help="CSV file to check")
     p.add_argument("--key", help="comma-separated key column name(s) instead of whole-row match")
     p.add_argument("--keep", choices=["first", "last"], default="first",
-        help="which copy of a duplicate to keep (default: first)")
+                   help="which copy of a duplicate to keep (default: first)")
     p.add_argument("--write-clean", action="store_true",
-        help="write <name>.clean.csv with duplicates removed")
+                   help="write <name>.clean.csv with duplicates removed")
     p.add_argument("--delimiter", default=",", help="field delimiter (default: ,)")
+    p.add_argument(
+        "--skip-malformed",
+        action="store_true",
+        help="exclude rows whose field count differs from the header",
+    )
     args = p.parse_args(argv)
 
     try:
@@ -69,6 +74,8 @@ def main(argv=None):
     blank_key_groups = OrderedDict()
     blank_key_rows = set()
     malformed_rows = []
+    retained_malformed_rows = []
+    skipped_malformed_rows = []
 
     for n, row in enumerate(data, start=1):
         if len(row) != len(header):
@@ -78,6 +85,10 @@ def main(argv=None):
                 "(it will still participate in matching)",
                 file=sys.stderr,
             )
+            if args.skip_malformed:
+                skipped_malformed_rows.append(n)
+                continue
+            retained_malformed_rows.append(n)
 
         if key_idx is not None:
             key_values = tuple(
@@ -101,13 +112,16 @@ def main(argv=None):
     print(f"Match mode: {label}")
     print(f"Dup groups: {len(dup_groups)}")
     print(f"Dup rows: {dup_rows} (extra copies beyond the first)")
-
+    if malformed_rows:
+        print(
+            f"Malformed rows: {len(malformed_rows)}"
+            f"(skipped: {len(skipped_malformed_rows)}, kept: {len(retained_malformed_rows)})"
+        )
     blank_duplicate_groups = OrderedDict(
         (fp, nums)
         for fp, nums in blank_key_groups.items()
         if len(nums) > 1
     )
-
     if blank_duplicate_groups:
         print(
             "\nWARNING: duplicate groups contain blank or whitespace-only key values:",
@@ -139,25 +153,32 @@ def main(argv=None):
                         f"{len(variants)} different row versions — check which is current"
                     )
 
-    if args.write_clean:
-        keep_idx = set(blank_key_rows)
-        for fp, nums in groups.items():
-            keep_idx.add(nums[0] if args.keep == "first" else nums[-1])
+        if args.write_clean:
+            keep_idx = set(blank_key_rows)
+            keep_idx.update(retained_malformed_rows)
 
-        out_name = args.file.rsplit(".csv", 1)[0] + ".clean.csv"
-        try:
-            with open(out_name, "w", newline="", encoding="utf-8") as fh:
-                w = csv.writer(fh, delimiter=args.delimiter)
-                w.writerow(header)
-                for n, row in enumerate(data, start=1):
-                    if n in keep_idx:
-                        w.writerow(row)
-        except (OSError, csv.Error) as e:
-            print(f"ERROR: cannot write {out_name}: {e}", file=sys.stderr)
-            return 2
-        print(f"\nCleaned file written: {out_name} ({len(keep_idx)} rows kept)")
+            for fp, nums in groups.items():
+                keep_idx.add(nums[0] if args.keep == "first" else nums[-1])
 
-    return 1 if dup_groups else 0
+            out_name = args.file.rsplit(".csv", 1)[0] + ".clean.csv"
+            try:
+                with open(out_name, "w", newline="", encoding="utf-8") as fh:
+                    w = csv.writer(fh, delimiter=args.delimiter)
+                    w.writerow(header)
+                    for n, row in enumerate(data, start=1):
+                        if n in keep_idx:
+                            w.writerow(row)
+            except (OSError, csv.Error) as e:
+                print(f"ERROR: cannot write {out_name}: {e}", file=sys.stderr)
+                return 2
+            print(f"\nCleaned file written: {out_name} ({len(keep_idx)} rows kept)")
+            if skipped_malformed_rows:
+                print(
+                    f"Skipped malformed rows: {', '.join(map(str, skipped_malformed_rows))}",
+                    file=sys.stderr,
+                )
+
+    return 1 if dup_groups or skipped_malformed_rows else 0
 
 
 if __name__ == "__main__":
