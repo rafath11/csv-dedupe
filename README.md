@@ -1,29 +1,34 @@
 # csv-dedupe
 
 **The problem:** every CMDB and asset export has duplicates in it. The same row
-exported twice, the same serial number living on two records — and every count
-built on top of that file (device totals, license positions, refresh budgets)
-is quietly wrong. People usually find out in a meeting, when two reports
-disagree and nobody can say which one is lying.
+exported twice, or the same asset appearing twice with slightly different field
+values. Downstream, that means double-counted licenses, phantom devices, and
+reports nobody trusts.
 
-**The fix:** check the file before the meeting does.
-
-`csv-dedupe` is a single-file, zero-dependency Python script. It finds
-duplicate rows in a CSV, shows you exactly where they are, and can write a
-cleaned copy — without touching your original.
+**The fix:** `csv-dedupe` scans a CSV export, reports exactly what's duplicated,
+and (optionally) writes a cleaned file — with exit codes designed for CI and
+cron, so duplicate drift fails loudly instead of silently.
 
 ## Quick start
 
 ```bash
-# report only — what duplicates are in this export?
-python3 csv_dedupe.py export.csv
+# Report exact duplicate rows
+python3 csv_dedupe.py sample_assets.csv
 
-# also write export.clean.csv with duplicates removed
-python3 csv_dedupe.py export.csv --write-clean
+# Report duplicate assets by serial number, even if other fields differ
+python3 csv_dedupe.py export.csv --key serial_number
 
-# dedupe by a key column instead of the whole row
-# (catches the same serial number on two different records)
-python3 csv_dedupe.py export.csv --key serial_number --write-clean
+# Write export.clean.csv, keeping the last copy of each duplicate
+python3 csv_dedupe.py export.csv --key serial_number --keep last --write-clean
+```
+
+Key-mode cleaning refuses to proceed if duplicate keys have conflicting row versions. This prevents
+silently discarding a newer or corrected record. Add
+`--allow-conflicting-key-clean` only if the selected `--keep` policy is intended:
+
+```bash
+python3 csv_dedupe.py export.csv --key serial_number --keep last \
+  --write-clean --allow-conflicting-key-clean
 ```
 
 Example output:
@@ -33,36 +38,31 @@ File:        sample_assets.csv
 Data rows:   5
 Match mode:  key (serial_number)
 Dup groups:  1
-Dup rows:    2 (extra copies beyond the first)
+Dup rows:    1
 
-Duplicates:
-  rows 1, 3, 4: ('SN100',)
-    ^ same key, 2 different row versions — check which is current
+  x2  SN-1002
 ```
 
 ## Two kinds of duplicate, two modes
 
-- **Exact mode (default):** a duplicate means every column is identical —
-  safe to drop the extra copies.
-- **Key mode (`--key`):** a duplicate means the key column(s) match, even if
-  the rest of the row differs. That's the dangerous kind in asset data — one
-  serial number, two records, different locations. csv-dedupe flags when the
-  rows under one key disagree, because deleting either copy blindly can
-  delete the truth.
+- **Exact mode (default):** a duplicate means every column is identical — safe to drop the extra copies.
+- **Key mode (`--key`):** a duplicate means the key column(s) match, even if the rest of the row differs. That's the dangerous one: two rows for the same serial number with different owners or statuses. The tool reports them; you decide which copy survives with `--keep first|last`.
 
 ## Options
 
 | Flag | What it does |
 |---|---|
-| `--key COL[,COL]` | match on key column(s) instead of the whole row |
+| `--key COL[,COL]` | match on key column(s) instead of the whole-row match |
 | `--keep first\|last` | which copy survives in the cleaned file (default: first) |
 | `--write-clean` | write `<name>.clean.csv` with duplicates removed |
 | `--delimiter` | field delimiter (default: `,`) |
+| `--skip-malformed` | exclude rows whose field count differs from the header |
+| `--allow-conflicting-key-clean` | permit key-mode cleaning when matching keys contain differing row versions |
 
 ## Exit codes (built for CI and cron)
 
 - `0` — no duplicates found
 - `1` — duplicates found
-- `2` — usage or file error
+- `2` — usage/file error or cleaned output was blocked by conflicting key values
 
 MIT licensed. Python 3.8+, no dependencies.
