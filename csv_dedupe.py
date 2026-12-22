@@ -23,6 +23,7 @@ import argparse
 import csv
 import os
 import sys
+import tempfile
 from collections import OrderedDict
 
 
@@ -205,14 +206,34 @@ def main(argv=None):
         kept, removed = clean_rows(rows, dup_groups, args.keep)
         base, ext = os.path.splitext(args.file)
         out_path = base + ".clean" + (ext or ".csv")
+        fd = None
+        temp_path = None
         try:
-            with open(out_path, "w", newline="", encoding="utf-8") as fh:
+            fd, temp_path = tempfile.mkstemp(
+                dir=os.path.dirname(os.path.abspath(out_path))
+            )
+            with os.fdopen(fd, "w", newline="", encoding="utf-8") as fh:
+                fd = None
                 writer = csv.writer(fh, delimiter=args.delimiter)
                 writer.writerow(header)
                 writer.writerows(kept)
+                fh.flush()
+            os.replace(temp_path, out_path)
+            temp_path = None
         except OSError as exc:
             print("error: %s" % exc, file=sys.stderr)
             return 2
+        finally:
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            if temp_path is not None:
+                try:
+                    os.unlink(temp_path)
+                except OSError:
+                    pass
         print()
         print(
             "Wrote %s (%d rows kept, %d removed, keep=%s)"
