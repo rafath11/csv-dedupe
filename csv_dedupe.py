@@ -127,6 +127,12 @@ def main(argv=None):
         help="write <name>.clean.csv with duplicates removed",
     )
     p.add_argument(
+        "-o",
+        "--output",
+        metavar="PATH",
+        help="destination for --write-clean (default: <name>.clean.csv)",
+    )
+    p.add_argument(
         "--delimiter",
         default=",",
         help="field delimiter (default: ,)",
@@ -204,8 +210,12 @@ def main(argv=None):
             return 2
 
         kept, removed = clean_rows(rows, dup_groups, args.keep)
-        base, ext = os.path.splitext(args.file)
-        out_path = base + ".clean" + (ext or ".csv")
+        if args.output:
+            out_path = args.output
+        else:
+            base, ext = os.path.splitext(args.file)
+            out_path = base + ".clean" + (ext or ".csv")
+
         fd = None
         temp_path = None
         try:
